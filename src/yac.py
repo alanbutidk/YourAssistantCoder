@@ -62,6 +62,54 @@ def cmd_init(args):
     )
 
 
+def use_ssh(spec):
+    """Point this session at a server ("off" for local), after checking that
+    it can be reached. Returns a line describing where the agents now work."""
+    import ssh_agent
+
+    if spec == "off":
+        ssh_agent.set_session("off")
+        return "Agents work on this machine."
+    cfg = ssh_agent.parse_spec(spec)
+    remote = ssh_agent.Remote(cfg)
+    remote.root  # fails here, not in the middle of a prompt
+    ssh_agent.set_session(cfg)
+    return f"Agents work on {remote.label}: {remote.os_line}"
+
+
+def cmd_ssh(args):
+    """Permanent setting, saved in the project's sandbox.json."""
+    import json
+    import ssh_agent
+    from console import console
+    from rich.markup import escape
+
+    root = find_project_root(args.path if args.path != "." else str(Path.cwd()))
+    cfg_path = Path(root) / ".YAC" / ".PFPS" / "sandbox.json"
+    if not cfg_path.exists():
+        raise FileNotFoundError("No PFPS project found. Run 'yac init' first.")
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+
+    if args.action == "show":
+        saved = cfg.get("ssh")
+        line = f"{saved['host']}:{saved['path']}" if saved else "off"
+        console.print(f"SSH: {escape(line)}")
+        return
+    if args.action == "off":
+        cfg.pop("ssh", None)
+        message = "SSH off. Agents work on this machine."
+    else:
+        if not args.target:
+            raise ValueError("Usage: yac ssh set [user@]host:/path")
+        ssh = ssh_agent.parse_spec(args.target, args.port, args.identity)
+        remote = ssh_agent.Remote(ssh)
+        remote.root  # only save a setting that works
+        cfg["ssh"] = ssh
+        message = f"SSH saved: {remote.label}: {remote.os_line}"
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    console.print(escape(message))
+
+
 def cmd_chat(args):
     """Interactive Rich REPL: keeps prompting until you quit, and supports
     the same slash-commands as the Textual TUI (/git, /diagnose, /model,
@@ -81,6 +129,7 @@ def cmd_chat(args):
         is_team_usage,
         parse_model_switch,
         parse_optimize_command,
+        parse_ssh_command,
         parse_team_command,
     )
     from rich.table import Table
@@ -102,10 +151,12 @@ def cmd_chat(args):
     else:
         root = find_project_root(str(Path.cwd()))
 
+    if args.ssh:
+        console.print(escape(use_ssh(args.ssh)))
     pfps = PFPS.LoadProject(root)
     model = args.model or pfps.config.get("model", "claude")
 
-    console.print(f"[dim]Root:[/dim] [cyan]{root}[/cyan]")
+    console.print(f"[dim]Root:[/dim] [cyan]{escape(pfps.describe_root())}[/cyan]")
     console.print(f"[dim]Model:[/dim] [magenta]{model}[/magenta]")
     console.print(
         "[dim]Type / for a list of slash-commands. Ctrl+C or 'exit' to quit.[/dim]\n"
@@ -164,15 +215,26 @@ def cmd_chat(args):
                     )
             continue
 
+        ssh_spec = parse_ssh_command(prompt)
+        if ssh_spec is not None:
+            try:
+                if ssh_spec:
+                    console.print(escape(use_ssh(ssh_spec)))
+                    pfps = PFPS.LoadProject(root)
+                else:
+                    console.print(escape(f"Working in {pfps.describe_root()}"))
+                    console.print("[dim]/ssh user@host:/path, or /ssh off[/dim]")
+            except Exception as e:
+                console.print(f"[red]{escape(str(e))}[/red]")
+            continue
+
         if is_yes_run_usage(prompt):
             console.print("[yellow]Usage: /yes-run <shell command>[/yellow]")
             continue
 
         yes_cmd = parse_yes_run_command(prompt)
         if yes_cmd is not None:
-            from shell_exec import ShellExecutor
-
-            executor = ShellExecutor(str(pfps.root), confirm_callback=lambda c: True)
+            executor = pfps.make_shell(confirm_callback=lambda c: True)
             result = executor.run(yes_cmd, reason=f"user requested: {prompt}")
             console.print(escape(result))
             pfps.AppendHistory("shell", yes_cmd, result[:300])
@@ -180,9 +242,7 @@ def cmd_chat(args):
 
         git_cmd = parse_git_command(prompt)
         if git_cmd is not None:
-            from shell_exec import ShellExecutor
-
-            executor = ShellExecutor(str(pfps.root))
+            executor = pfps.make_shell()
             result = executor.run(git_cmd, reason=f"user requested: {prompt}")
             console.print(escape(result))  # git prints "[main abc123] ..."
             pfps.AppendHistory("shell", git_cmd, result[:300])
@@ -219,6 +279,7 @@ def cmd_run(args):
     from console import console, print_banner
 
     print_banner()
+    from rich.markup import escape
 
     # Strict order: --path > walk up from CWD
     if args.path and args.path != ".":
@@ -226,6 +287,8 @@ def cmd_run(args):
     else:
         root = find_project_root(str(Path.cwd()))
 
+    if args.ssh:
+        console.print(escape(use_ssh(args.ssh)))
     pfps = PFPS.LoadProject(root)
     model = args.model or pfps.config.get("model", "claude")
     run_agent(
@@ -373,6 +436,16 @@ def main():
         ],
     )
 
+    for p in (p_run, p_chat):
+        p.add_argument("--ssh", help="[user@]host:/path for this session, or off")
+
+    p_ssh = sub.add_parser("ssh", help="Save or remove the project's SSH server")
+    p_ssh.add_argument("action", choices=["set", "off", "show"])
+    p_ssh.add_argument("target", nargs="?", help="[user@]host:/path")
+    p_ssh.add_argument("--port", type=int)
+    p_ssh.add_argument("--identity", help="private key file")
+    p_ssh.add_argument("--path", default=".")
+
     p_log = sub.add_parser("log")
     p_log.add_argument("--path", default=".")
 
@@ -421,6 +494,7 @@ def main():
     dispatch = {
         "init": cmd_init,
         "run": cmd_run,
+        "ssh": cmd_ssh,
         "chat": cmd_chat,
         "log": cmd_log,
         "status": cmd_status,

@@ -44,6 +44,28 @@ yac status
 
 ---
 
+## YAC-SSH-Agent
+
+yac runs on your machine while the agents read, write and run commands on a server. Nothing to install there beyond `sshd` and a POSIX shell (Linux, macOS, BSD; not a Windows server).
+
+```bash
+yac chat --ssh root@myserver:/srv/app       # this session only
+yac run "why is nginx failing?" --ssh root@myserver:/etc/nginx
+yac ssh set root@myserver:/srv/app          # permanent, --port and --identity optional
+yac ssh show
+yac ssh off
+```
+
+Inside `yac chat` or the TUI: `/ssh user@host:/path` and `/ssh off`.
+
+- Key login must work without prompts, so connect once with plain `ssh` first.
+- Run `yac init` in a local folder. It keeps config, memory, history and rollback snapshots; `yac rollback` restores files on the server.
+- File tools stay inside the remote folder. Shell commands are not confined, so read each approval prompt.
+
+Every model call also carries the OS, build number and shell of the machine the commands run on, so agents do not spend turns probing for them.
+
+---
+
 ## Slash-commands
 
 Available in both the Textual TUI and `yac chat`:
