@@ -212,15 +212,16 @@ _shell_lock = threading.Lock()
 _shell_executor = None
 
 
-def get_shell_executor(root: str):
-    """One ShellExecutor per project root, shared by every agent thread so a
-    confirm callback set by the TUI applies to all of them."""
+def get_shell_executor(pfps: PFPS):
+    """One ShellExecutor per project and target, shared by every agent thread
+    so a confirm callback set by the TUI applies to all of them."""
     global _shell_executor
-    from shell_exec import ShellExecutor
 
+    target = (pfps.root, pfps.describe_root())
     with _shell_lock:
-        if _shell_executor is None or _shell_executor.root != Path(root).resolve():
-            _shell_executor = ShellExecutor(root)
+        if _shell_executor is None or _shell_executor.target != target:
+            _shell_executor = pfps.make_shell()
+            _shell_executor.target = target
         return _shell_executor
 
 
@@ -366,7 +367,7 @@ def dispatch_tool(
             )
 
         if name == "shell":
-            executor = get_shell_executor(str(ams.pfps.root))
+            executor = get_shell_executor(ams.pfps)
             cmd = inputs.get("cmd", "")
             reason = inputs.get("reason", "")
             ams.logger.write("SHELL", f"requested: {cmd}")
@@ -532,8 +533,14 @@ def run_loop(
             break
         turns += 1
 
+        # Sent with every model call, so no agent spends turns finding out
+        # which OS or shell it is on.
+        system = (
+            f"{system_prompt}\n\nENVIRONMENT (already checked, do not run "
+            f"commands to detect the OS or shell):\n{ams.pfps.environment()}"
+        )
         try:
-            out = adapter.complete(system_prompt, messages, tools)
+            out = adapter.complete(system, messages, tools)
         except Exception as e:
             _report_api_error(e, model)
             result.error = str(e)
@@ -651,7 +658,7 @@ def run_agent(
     )
 
     system_prompt = f"""You are YourAssistantCoder (yac), a sandboxed coding agent.
-Sandbox root: {pfps.root}
+Sandbox root: {pfps.describe_root()}
 
 Project files:
 {files_str}

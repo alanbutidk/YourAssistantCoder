@@ -291,6 +291,21 @@ class PFPS:
         except OSError:
             pass
 
+    # --- Where commands run (RemotePFPS in ssh_agent.py overrides these) -------
+
+    def describe_root(self) -> str:
+        return str(self.root)
+
+    def environment(self) -> str:
+        from osinfo import local_os
+
+        return f"Files and shell commands are on this machine: {local_os()}"
+
+    def make_shell(self, confirm_callback=None):
+        from shell_exec import ShellExecutor
+
+        return ShellExecutor(str(self.root), confirm_callback)
+
     @classmethod
     def LoadProject(cls, root: str) -> "PFPS":
         # Check before constructing: PFPS.__init__ creates the .YAC folders,
@@ -302,6 +317,14 @@ class PFPS:
         instance = cls(root)
         with open(instance.sandbox_json, encoding="utf-8") as f:
             instance.config = json.load(f)
+
+        import ssh_agent
+
+        remote = ssh_agent.active_config(instance.config)
+        if remote:
+            config = instance.config
+            instance = ssh_agent.RemotePFPS(root, remote)
+            instance.config = config
 
         # Check for dirty session
         instance._check_dirty_session()
@@ -548,8 +571,8 @@ class PFPS:
 
     def _compute_chunks(self, filepath: Path) -> list[tuple[str, str]]:
         """Split file into up to 5 even chunks. Returns list of (range_label, content)."""
-        with open(filepath, "r", errors="replace", encoding="utf-8") as f:
-            lines = f.readlines()
+        # newline=None gives the same universal newlines a text-mode read did.
+        lines = io.StringIO(self._read_exact(filepath), newline=None).readlines()
 
         total = len(lines)
         if total == 0:
@@ -698,13 +721,11 @@ class PFPS:
     # --- Git-like tracking ---------------------------------------------------
 
     def _file_hash(self, filepath: Path) -> str:
-        h = hashlib.sha256()
         try:
-            with open(filepath, "rb") as f:
-                h.update(f.read())
+            data = self._read_exact(filepath)
         except FileNotFoundError:
             return "0" * 64
-        return h.hexdigest()[:16]
+        return hashlib.sha256(data.encode("utf-8")).hexdigest()[:16]
 
     def _file_track_dir(self, filename: str) -> Path:
         rel = self._rel_name(filename)
@@ -1031,8 +1052,7 @@ class PFPS:
             before_lines = before.count("\n") + (
                 0 if not before or before.endswith("\n") else 1
             )
-            with open(filepath, "a", encoding="utf-8", newline="") as f:
-                f.write(self._match_newlines(content, before))
+            self._write_exact(filepath, before + self._match_newlines(content, before))
 
             self.BuildVarFile(filename)
             ok = self._record_op(filename, "WRITE")
@@ -1062,8 +1082,7 @@ class PFPS:
             raise FileExistsError(f"{filename} already exists")
 
         filepath.parent.mkdir(parents=True, exist_ok=True)
-        with open(filepath, "w", encoding="utf-8") as f:
-            f.write(content)
+        self._write_exact(filepath, self._match_newlines(content, None))
 
         self.BuildVarFile(filename)
         ok = self._record_op(filename, "CREATE")
@@ -1214,11 +1233,9 @@ class PFPS:
                     var.unlink()
             elif snapshot is not None and (exact or d["op"] == "DELETE"):
                 filepath.parent.mkdir(parents=True, exist_ok=True)
-                if exact:
-                    self._write_exact(filepath, snapshot)
-                else:
-                    with open(filepath, "w", encoding="utf-8") as f:
-                        f.write(snapshot)
+                if not exact:
+                    snapshot = self._match_newlines(snapshot, None)
+                self._write_exact(filepath, snapshot)
                 self.BuildVarFile(filename)
             else:
                 # Written by an older yac that stored only the touched chunk;
