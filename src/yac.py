@@ -86,6 +86,15 @@ def cmd_chat(args):
     from rich.table import Table
     from rich.markup import escape
 
+    def run_safely(*a, **kw):
+        # A failed or interrupted turn must not end the whole chat.
+        try:
+            run_agent(*a, **kw)
+        except KeyboardInterrupt:
+            console.print("\n[yellow]Interrupted.[/yellow]")
+        except Exception as e:
+            console.print(f"[red]Error: {escape(str(e))}[/red]")
+
     print_banner()
 
     if args.path and args.path != ".":
@@ -185,7 +194,7 @@ def cmd_chat(args):
 
         team_prompt = parse_team_command(prompt)
         if team_prompt is not None:
-            run_agent(
+            run_safely(
                 team_prompt,
                 pfps,
                 role=pfps.config.get("role", "Editor"),
@@ -201,7 +210,7 @@ def cmd_chat(args):
         if optimize_prompt is not None:
             prompt = optimize_prompt
 
-        run_agent(prompt, pfps, role=pfps.config.get("role", "Editor"), model=model)
+        run_safely(prompt, pfps, role=pfps.config.get("role", "Editor"), model=model)
 
 
 def cmd_run(args):
@@ -434,5 +443,7 @@ if __name__ == "__main__":
         main()
     except KeyboardInterrupt:
         print("\033[33m\nControl-C exit!\033[0m")
+        sys.exit(130)
     except Exception as e:
-        print(f"\033[33mError: {e}\033[0m")
+        print(f"\033[33mError: {e}\033[0m", file=sys.stderr)
+        sys.exit(1)

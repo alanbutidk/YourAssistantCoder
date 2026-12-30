@@ -154,7 +154,7 @@ class ChunkFileTests(unittest.TestCase):
         # the .var file pointed into a sub-folder that does not exist.
         pfps = make_project(files={"sub/m.py": "x = 1\n"})
         for name in ("sub\\m.py", "sub/m.py", "./sub/m.py"):
-            self.assertEqual(pfps._var_path(name), pfps.chunks_dir / "_sub_m.py.var")
+            self.assertEqual(pfps._var_path(name), pfps.chunks_dir / "_sub%2Fm.py.var")
         pfps.BuildVarFile("sub/m.py")
         self.assertTrue(pfps._var_path("sub\\m.py").exists())
 

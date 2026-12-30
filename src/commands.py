@@ -96,7 +96,7 @@ def parse_git_command(text: str) -> Optional[str]:
     passed through as-is (the shell-approval popup shows it before it
     runs, so the user sees exactly what will execute)."""
     stripped = text.strip()
-    if not stripped.startswith("/git"):
+    if stripped.split(None, 1)[:1] != ["/git"]:
         return None
     rest = stripped[len("/git"):].strip()
     if not rest:

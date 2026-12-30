@@ -34,13 +34,16 @@ def search(query: str, max_results: int = 5) -> str:
 
         # Related topics
         topics = data.get("RelatedTopics", [])[:max_results]
-        if topics:
+        related = []
+        for t in topics:
+            if isinstance(t, dict) and t.get("Text"):
+                text = t["Text"][:200]
+                url  = t.get("FirstURL", "")
+                related.append(f"- {text}" + (f" ({url})" if url else ""))
+        # A bare header counted as a result and skipped the HTML fallback.
+        if related:
             results.append("**Related:**")
-            for t in topics:
-                if isinstance(t, dict) and t.get("Text"):
-                    text = t["Text"][:200]
-                    url  = t.get("FirstURL", "")
-                    results.append(f"- {text}" + (f" ({url})" if url else ""))
+            results.extend(related)
 
         if not results:
             # Fallback: HTML scrape snippet
