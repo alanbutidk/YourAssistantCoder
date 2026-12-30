@@ -258,7 +258,8 @@ class ClaudeAdapter(BaseAdapter):
 
         resp = client.messages.create(
             model=self.MODEL,
-            max_tokens=4096,
+            # 4096 cut off write_file calls for anything but small files.
+            max_tokens=16000,
             system=system,
             tools=tools,
             messages=messages,
@@ -507,7 +508,9 @@ class GeminiAdapter(BaseAdapter):
 
         tool_calls = []
         text = ""
-        for part in resp.candidates[0].content.parts:
+        # A blocked or empty reply has no content or no parts.
+        content = resp.candidates[0].content
+        for part in (content.parts if content else None) or []:
             fc = getattr(part, "function_call", None)
             if fc and getattr(fc, "name", None):
                 tool_calls.append(
@@ -525,7 +528,9 @@ class GeminiAdapter(BaseAdapter):
     def format_assistant_message(self, response: AgentResponse, raw) -> dict:
         return {
             "role": "model",
-            "content": [p for p in raw.candidates[0].content.parts],
+            "content": list(
+                getattr(raw.candidates[0].content, "parts", None) or []
+            ),
         }
 
 

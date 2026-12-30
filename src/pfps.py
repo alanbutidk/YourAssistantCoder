@@ -6,6 +6,7 @@ Sandbox, chunking, git-like tracking, write locks.
 
 import fnmatch
 import hashlib
+import io
 import json
 import os
 import re
@@ -573,13 +574,21 @@ class PFPS:
         return chunks
 
     def _var_path(self, filename: str) -> Path:
-        """Where a file's chunk (.var) file lives. Both separators are
-        flattened: a Windows-style "src\\a.py" used to point into a
-        sub-folder that never exists."""
-        name = filename.replace("\\", "/")
-        while name.startswith("./"):
-            name = name[2:]
-        return self.chunks_dir / f"_{name.replace('/', '_')}.var"
+        """Where a file's chunk (.var) file lives."""
+        return self.chunks_dir / f"_{self._safe_name(filename)}.var"
+
+    def _rel_name(self, filename: str) -> str:
+        """One spelling per file: "./a.py", "a.py", "x/../a.py" and the
+        absolute path all become "a.py"."""
+        root = str(self.root)
+        full = os.path.normpath(os.path.join(root, filename.replace("\\", "/")))
+        return os.path.relpath(full, root).replace(os.sep, "/")
+
+    def _safe_name(self, filename: str) -> str:
+        """Flatten a path into one file name without collisions. Turning "/"
+        into "_" made a/b.py and a_b.py share history, so rolling one back
+        could restore the other's contents."""
+        return self._rel_name(filename).replace("%", "%25").replace("/", "%2F")
 
     @staticmethod
     def _read_exact(path: Path) -> str:
@@ -698,8 +707,19 @@ class PFPS:
         return h.hexdigest()[:16]
 
     def _file_track_dir(self, filename: str) -> Path:
-        safe = filename.replace("/", "_").replace("\\", "_")
-        d = self.tracked_dir / safe
+        rel = self._rel_name(filename)
+        d = self.tracked_dir / self._safe_name(filename)
+        # Keep history recorded under the old "_" naming, unless that name
+        # belongs to a real file of its own.
+        legacy_name = rel.replace("/", "_")
+        legacy = self.tracked_dir / legacy_name
+        if (
+            not d.exists()
+            and legacy != d
+            and legacy.is_dir()
+            and not (self.root / legacy_name).exists()
+        ):
+            legacy.rename(d)
         d.mkdir(parents=True, exist_ok=True)
         return d
 
@@ -742,6 +762,12 @@ class PFPS:
             )
 
     def _record_delta(self, filename: str, delta: Delta):
+        # Team agents run in threads: without the lock two of them could pick
+        # the same delta number and one snapshot was lost.
+        with self._var_lock:
+            self._write_delta(filename, delta)
+
+    def _write_delta(self, filename: str, delta: Delta):
         track_dir = self._file_track_dir(filename)
         deltas_dir = track_dir / "deltas"
         deltas_dir.mkdir(exist_ok=True)
@@ -955,11 +981,17 @@ class PFPS:
             # file. It used to be just the old chunk, which made `yac rollback`
             # replace the entire file with that one chunk.
             before = self._read_exact(filepath)
-            all_lines = before.splitlines(keepends=True)
+            # Split only on real newlines, like _compute_chunks does.
+            # str.splitlines() also splits on form feeds and U+2028, which
+            # shifted the line range and corrupted the file.
+            all_lines = io.StringIO(before, newline="").readlines()
 
-            new_lines = self._match_newlines(new_content, before).splitlines(
-                keepends=True
-            )
+            new_text = self._match_newlines(new_content, before)
+            # Don't glue the chunk's last line onto the line that follows.
+            if new_text and end_line < len(all_lines):
+                if not new_text.endswith(("\n", "\r")):
+                    new_text += self._match_newlines("\n", before)
+            new_lines = io.StringIO(new_text, newline="").readlines()
             all_lines[start_line:end_line] = new_lines
 
             self._write_exact(filepath, "".join(all_lines))

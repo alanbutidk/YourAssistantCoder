@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 from typing import Optional
 
+from rich.markup import escape
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
@@ -883,9 +884,10 @@ class ChatView(Widget):
         # Already confirmed above via ShellConfirmScreen, so pass a
         # callback that always allows rather than confirming twice.
         executor = _se.ShellExecutor(str(pfps.root), confirm_callback=lambda c: True)
-        self._log(f"[cyan bold]  you[/cyan bold]  {cmd}")
+        self._log(f"[cyan bold]  you[/cyan bold]  {escape(cmd)}")
         result = executor.run(cmd, reason)
-        self._log(result)
+        # Output like git's "[main abc123]" or "[/x]" is not Rich markup.
+        self._log(escape(result))
         try:
             pfps.AppendHistory("shell", cmd, result[:300])
         except Exception:
@@ -950,7 +952,7 @@ class ChatView(Widget):
     def _run_prompt(self, prompt: str, team: bool = False):
         log = self.query_one("#chat-log", RichLog)
         tag = " [dim](team)[/dim]" if team else ""
-        log.write(f"\n[cyan bold]  you[/cyan bold]{tag}  {prompt}")
+        log.write(f"\n[cyan bold]  you[/cyan bold]{tag}  {escape(prompt)}")
         self._run_agent_thread(prompt, team)
 
     def do_rollback(self, filename: str):
@@ -959,9 +961,9 @@ class ChatView(Widget):
 
             pfps = PFPS.LoadProject(self._root)
             pfps.Rollback(filename)
-            self._log(f"[green]  Rolled back {filename}[/green]")
+            self._log(f"[green]  Rolled back {escape(filename)}[/green]")
         except Exception as e:
-            self._log(f"[red]  Rollback failed: {e}[/red]")
+            self._log(f"[red]  Rollback failed: {escape(str(e))}[/red]")
 
     def do_edit_role(self, model: str, role: str):
         try:
@@ -1117,7 +1119,7 @@ class ChatView(Widget):
                 elif "timeout" in err.lower():
                     self._log(f"[yellow]  Request timed out - try again[/yellow]")
                 else:
-                    self._log(f"[red]  Error: {err[:200]}[/red]")
+                    self._log(f"[red]  Error: {escape(err[:200])}[/red]")
             finally:
                 _am.dispatch_tool = orig_dispatch
                 agent_mod.console = orig_console

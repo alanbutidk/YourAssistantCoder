@@ -101,6 +101,7 @@ class ShellExecutor:
                 shell=True,
                 capture_output=True,
                 text=True,
+                errors="replace",
                 cwd=str(self.root),
                 timeout=60,
             )
