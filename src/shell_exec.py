@@ -62,6 +62,7 @@ class ShellExecutor:
 
     def __init__(self, project_root: str, confirm_callback=None):
         self.root             = Path(project_root).resolve()
+        self.where            = ""  # set when commands run on another machine
         self._confirm_cb      = confirm_callback or self._cli_confirm
         self._pending_event   = threading.Event()
         self._pending_result  = False
@@ -73,7 +74,8 @@ class ShellExecutor:
         c = Console()
         c.print(Panel(
             f"[bold]Shell command requested:[/bold]\n\n  [cyan]{display_text(cmd)}[/cyan]",
-            title="[yellow]YAC: Confirm Shell Command[/yellow]",
+            title="[yellow]YAC: Confirm Shell Command[/yellow]"
+            + (f" [red]on {escape(self.where)}[/red]" if self.where else ""),
             border_style="yellow",
         ))
         ans = input("  Allow? [y/N]: ").strip().lower()
@@ -82,6 +84,19 @@ class ShellExecutor:
     def set_tui_confirm(self, callback):
         """Inject TUI popup confirmation callback."""
         self._confirm_cb = callback
+
+    def _execute(self, cmd: str):
+        """Returns (stdout, stderr, exit code)."""
+        r = subprocess.run(
+            cmd,
+            shell=True,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            cwd=str(self.root),
+            timeout=60,
+        )
+        return r.stdout, r.stderr, r.returncode
 
     def run(self, cmd: str, reason: str = "") -> str:
         """
@@ -96,20 +111,11 @@ class ShellExecutor:
             return "DENIED: User rejected shell command."
 
         try:
-            result = subprocess.run(
-                cmd,
-                shell=True,
-                capture_output=True,
-                text=True,
-                errors="replace",
-                cwd=str(self.root),
-                timeout=60,
-            )
-            output = result.stdout
-            if result.stderr:
-                output += f"\nSTDERR: {result.stderr}"
-            if result.returncode != 0:
-                output += f"\nEXIT CODE: {result.returncode}"
+            output, stderr, code = self._execute(cmd)
+            if stderr:
+                output += f"\nSTDERR: {stderr}"
+            if code != 0:
+                output += f"\nEXIT CODE: {code}"
             return output.strip() or "OK (no output)"
         except subprocess.TimeoutExpired:
             return "ERROR: Command timed out after 60s"

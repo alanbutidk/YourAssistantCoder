@@ -50,8 +50,8 @@ int main(void) {
 ---
 
 ## Differences between shells
-Both cmd and bash (and powershell) have syntax differences, before running commands, get the shell.
-By default, you will be provided cmd or bash, run `ver` or `echo %errorlevel%` to see if you are on `cmd` and the respectives for other shells then execute any code.
+The ENVIRONMENT section of your instructions names the OS, build and shell
+that commands run in. Use it, and do not run commands to find out.
 
 If you want to run multiple commands, use the respective language/shells `for` loops with a clear echo/printf to know which command is running.
 Usage of such commands:

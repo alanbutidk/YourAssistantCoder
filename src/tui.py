@@ -46,6 +46,7 @@ from commands import (
     parse_optimize_command,
     parse_team_command,
     parse_model_switch,
+    parse_ssh_command,
 )
 
 
@@ -810,6 +811,12 @@ class ChatView(Widget):
             self._run_shell_directly(git_cmd, reason=f"user requested: {prompt}")
             return
 
+        ssh_spec = parse_ssh_command(prompt)
+        if ssh_spec is not None:
+            self._busy = True
+            self._set_ssh(ssh_spec)
+            return
+
         if is_team_usage(prompt):
             self._log("[yellow]  Usage: /team <what you want done>[/yellow]")
             return
@@ -851,6 +858,22 @@ class ChatView(Widget):
         else:
             self._run_prompt(prompt, team)
 
+    @work(thread=True)
+    def _set_ssh(self, spec: str):
+        try:
+            from pfps import PFPS
+            from yac import use_ssh
+
+            if spec:
+                self._log(escape(use_ssh(spec)))
+            else:
+                where = PFPS.LoadProject(self._root).describe_root()
+                self._log(escape(f"Working in {where}. /ssh user@host:/path, or /ssh off"))
+        except Exception as e:
+            self._log(f"[red]{escape(str(e))}[/red]")
+        finally:
+            self._busy = False
+
     def _show_model_list(self):
         current = self._config.get("model", "gpt")
         lines = ["[bold]Available models:[/bold]"]
@@ -875,7 +898,9 @@ class ChatView(Widget):
             return
 
         if confirm and not self._ask(
-            lambda a, d: ShellConfirmScreen(cmd, reason, a, d)
+            lambda a, d: ShellConfirmScreen(
+                cmd, f"{reason} (in {pfps.describe_root()})", a, d
+            )
         ):
             self._log("[red]  Cancelled.[/red]")
             self._busy = False
@@ -883,7 +908,7 @@ class ChatView(Widget):
 
         # Already confirmed above via ShellConfirmScreen, so pass a
         # callback that always allows rather than confirming twice.
-        executor = _se.ShellExecutor(str(pfps.root), confirm_callback=lambda c: True)
+        executor = pfps.make_shell(confirm_callback=lambda c: True)
         self._log(f"[cyan bold]  you[/cyan bold]  {escape(cmd)}")
         result = executor.run(cmd, reason)
         # Output like git's "[main abc123]" or "[/x]" is not Rich markup.
@@ -1075,11 +1100,16 @@ class ChatView(Widget):
         import agent as _agent_mod_ref
 
         def tui_shell_confirm(cmd: str) -> bool:
-            return self._ask(lambda a, d: ShellConfirmScreen(cmd, "", a, d))
+            where = f"Runs in {pfps.describe_root()}"
+            return self._ask(lambda a, d: ShellConfirmScreen(cmd, where, a, d))
 
-        _agent_mod_ref.get_shell_executor(str(pfps.root)).set_tui_confirm(
-            tui_shell_confirm
-        )
+        try:
+            _agent_mod_ref.get_shell_executor(pfps).set_tui_confirm(tui_shell_confirm)
+        except Exception as e:  # an unreachable SSH server
+            self._log(f"[red]{escape(str(e))}[/red]")
+            agent_mod.console = orig_console
+            self._busy = False
+            return
 
         def do_run():
             import agent as _am

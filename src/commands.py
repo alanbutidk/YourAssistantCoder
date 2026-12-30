@@ -74,6 +74,7 @@ COMMANDS: list[SlashCommand] = [
     SlashCommand("model",    "meta",   "Show/switch which model you're talking to.", "/model"),
     SlashCommand("team",     "meta",   "Run the prompt with a team of agents (planner, architect, coders, debugger, tester, reviewer, security...).", "/team <prompt>"),
     SlashCommand("yes-run",  "shell",  "Run a shell command now, no confirmation popup.", "/yes-run <cmd>"),
+    SlashCommand("ssh",      "meta",   "Work on a server over SSH for this session.", "/ssh <user@host:/path> | off"),
     SlashCommand("git push", "shell",  "git push", "/git push"),
     SlashCommand("git pull", "shell",  "git pull", "/git pull"),
     SlashCommand("git clone", "shell", "git clone <url>", "/git clone <url>"),
@@ -123,6 +124,14 @@ def parse_yes_run_command(text: str) -> Optional[str]:
 
 def is_yes_run_usage(text: str) -> bool:
     return text.strip().lower() == "/yes-run"
+
+
+def parse_ssh_command(text: str) -> Optional[str]:
+    """'/ssh' returns "", '/ssh x' returns "x", anything else None."""
+    parts = text.strip().split(None, 1)
+    if parts[:1] != ["/ssh"]:
+        return None
+    return parts[1].strip() if len(parts) > 1 else ""
 
 
 def parse_team_command(text: str) -> Optional[str]:

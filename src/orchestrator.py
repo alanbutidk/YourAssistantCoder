@@ -579,7 +579,7 @@ class Orchestrator:
             return _agent.dispatch_tool(name, inputs, ams_, token_store, ee)
 
         system = PLANNER_PROMPT.format(
-            root=self.pfps.root,
+            root=self.pfps.describe_root(),
             files=self._file_list(ams),
             memory=self._memory(),
             max_tasks=self.MAX_TASKS,
@@ -694,7 +694,7 @@ class Orchestrator:
         system = WORKER_PROMPT.format(
             tag=tag,
             role=task.role,
-            root=self.pfps.root,
+            root=self.pfps.describe_root(),
             guide=role.guide,
             request=self.prompt,
             files=self._file_list(ams),
